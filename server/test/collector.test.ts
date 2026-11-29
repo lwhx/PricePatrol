@@ -104,6 +104,24 @@ describe('HTTP collector',()=>{
     expect(products.map(p=>p.productId)).toEqual(ids);
   });
 
+  it('reads the whole backend snapshot before any detail request so a reordering list cannot fake duplicates',async()=>{
+    const all=['100001','100002','100003','100004','100005','100006'];
+    const backend=[...all];
+    const f=fixture({list:all,backend,backendExtra:false});
+    // Live behaviour: consecutive listing reads return a stable snapshot, but browsing product
+    // details re-sorts the list. An interleaved pass then sees a product twice and aborts.
+    let detailSeen=0;
+    const transport:HttpTransport=async(url,init)=>{
+      const response=await f.transport(url,init);
+      if(!init.body&&++detailSeen===1) backend.push(backend.shift()!);
+      return response;
+    };
+    const products:ProductCollection[]=[];
+    const result=await createCollector({transport}).collect({shopId:'shop',credentials:account,signal:new AbortController().signal,onProduct:p=>{products.push(p);},onProgress:()=>{}});
+    expect(result).toMatchObject({expected:6,processed:6,failedProductIds:[],coverageComplete:true});
+    expect(new Set(products.map(p=>p.productId))).toEqual(new Set(all));
+  });
+
   it.each(['tmall','taobao'] as const)('verifies %s sessions when the management endpoint requires a language preference',async platform=>{
     const f=fixture();
     const transport:HttpTransport=async(url,init)=>{

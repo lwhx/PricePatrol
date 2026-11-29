@@ -136,6 +136,10 @@ async function collectWithClient(options: CollectOptions, client: Client) {
         await progress('collecting', `本轮已处理 ${processed}/${expected} 个商品`);
     };
     if (discovered.size) {
+        // Read the entire backend listing before touching any product detail. Fetching details
+        // re-sorts the live list (observed on a 1108-product shop), so an interleaved pass reports
+        // false duplicates and aborts a collection that is actually complete.
+        const backendPages: Page[] = [];
         for (let current = 1; !backendBaseline || current <= Math.ceil(backendBaseline.total / backendBaseline.pageSize); current++) {
             checkAbort(signal);
             const page = await client.page('on_sale_skucenter', current, backendBaseline?.pageSize ?? 20, signal);
@@ -143,6 +147,12 @@ async function collectWithClient(options: CollectOptions, client: Client) {
             backendBaseline ??= page;
             if (!selected && page.total !== baseline!.total)
                 fail('COVERAGE_INCOMPLETE', '商品列表与 SKU 后台的商品总数不一致，请重新采集');
+            backendPages.push(page);
+            await progress('discovering', `已读取 SKU 后台第 ${current} 页`);
+            if (selected && [...wanted].every(id => backendSeen.has(id)))
+                break;
+        }
+        for (const page of backendPages) {
             for (const product of page.products) {
                 const id = product.productId;
                 if (!discovered.has(id))
